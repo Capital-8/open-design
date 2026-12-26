@@ -1,0 +1,65 @@
+name: Observe desktop loading and close
+on:
+  push:
+    branches: [heggria/diag-loading-quit-1226]
+permissions:
+  contents: read
+jobs:
+  observe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { host: windows-2025, id: old, rev: f826a882065cb24336eddeda66f8c713f9ceb567 }
+          - { host: windows-2025, id: mid, rev: 70013728f6e09174c485549b8e6ba1434485d46d }
+          - { host: windows-2025, id: win, rev: c1f08c18ef76adc1db366470c68ea1d895f77d45 }
+          - { host: ubuntu-24.04, id: linux, rev: c1f08c18ef76adc1db366470c68ea1d895f77d45 }
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+          path: probes
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: d4453401516d3d2098f0d9386125b5acfdb55932
+          sparse-checkout: apps/desktop/tests/regression/smoke
+          path: original
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.rev }}
+          path: subject
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          package_json_file: subject/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: subject/.node-version
+          cache: pnpm
+          cache-dependency-path: subject/pnpm-lock.yaml
+      - working-directory: subject
+        run: pnpm install --frozen-lockfile
+      - working-directory: subject
+        run: pnpm run typecheck
+      - working-directory: subject
+        run: pnpm run guard -- --json
+      - working-directory: subject
+        shell: bash
+        run: |
+          git rev-parse HEAD
+          if [[ "$RUNNER_OS" = Linux ]]; then
+            xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" node ../probes/scripts/observe.ts
+          else
+            node ../probes/scripts/observe.ts
+          fi
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: observation-${{ matrix.id }}
+          path: subject/evidence
+          if-no-files-found: error
+          retention-days: 3
